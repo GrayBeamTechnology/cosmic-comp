@@ -1,9 +1,6 @@
 use std::{
     borrow::{Borrow, BorrowMut},
-    sync::{
-        Arc, Mutex, Weak,
-        atomic::{AtomicPtr, Ordering},
-    },
+    sync::Mutex,
 };
 
 use cgmath::{Matrix3, Vector2};
@@ -76,40 +73,11 @@ impl BlurShaders {
     }
 }
 
-type BlurTexture = Arc<Mutex<Option<GlesTexture>>>;
-type WeakTexture = Weak<Mutex<Option<GlesTexture>>>;
-struct WeakTextureRef(AtomicPtr<Mutex<Option<GlesTexture>>>);
-impl WeakTextureRef {
-    pub fn new() -> Self {
-        Self(AtomicPtr::new(
-            Weak::<Mutex<Option<GlesTexture>>>::new().into_raw() as *mut _,
-        ))
-    }
-
-    pub fn get(&self) -> WeakTexture {
-        let ptr = self.0.load(Ordering::Acquire);
-        let weak = unsafe { Weak::from_raw(ptr) };
-        let res = weak.clone();
-        let _ = weak.into_raw();
-        res
-    }
-
-    pub fn set(&self, tex: &BlurTexture) {
-        let ptr = Arc::downgrade(tex).into_raw() as *mut _;
-        let old = self.0.swap(ptr, Ordering::AcqRel);
-        let _ = unsafe { Weak::from_raw(old) };
-    }
-}
-impl Clone for WeakTextureRef {
-    fn clone(&self) -> Self {
-        WeakTextureRef(AtomicPtr::new(Weak::into_raw(self.get()) as *mut _))
-    }
-}
+type BlurTexture = Mutex<Option<GlesTexture>>;
 
 struct BlurState {
     id: Id,
     renderer_id: Option<ContextId<GlesTexture>>,
-    texture: WeakTextureRef,
     src: Size<f64, Buffer>,
     offset: f64,
     passes: usize,
@@ -124,7 +92,6 @@ impl BlurState {
         BlurState {
             id: Id::new(),
             renderer_id: None,
-            texture: WeakTextureRef::new(),
             src: Size::new(0., 0.),
             offset: 0.,
             passes: 0,
@@ -140,7 +107,6 @@ pub struct BlurElement {
     scaling_shaders: BlurShaders,
     render_shader: GlesTexProgram,
     dirty: bool,
-    texture: WeakTextureRef,
     region: Vec<Rectangle<i32, Physical>>,
     offset: f64,
     passes: usize,
@@ -229,11 +195,6 @@ impl BlurElement {
             .renderer_id
             .as_ref()
             .is_some_and(|id| id == &renderer_id)
-            && state
-                .texture
-                .get()
-                .upgrade()
-                .is_some_and(|tex| tex.lock().unwrap().is_some())
             && &state.region == region
             && state.src == src);
         state.renderer_id = Some(renderer_id);
@@ -249,7 +210,6 @@ impl BlurElement {
             scaling_shaders: BlurShaders::get(renderer),
             render_shader: ClippingShader::get(renderer),
             dirty,
-            texture: state.texture.clone(),
             offset: state.offset,
             passes: state.passes,
             region: region
@@ -336,7 +296,6 @@ impl<R: Renderer + AsGlowRenderer> RenderElement<R> for BlurElement {
             );
         }
         let texture = texture_entry.as_mut().unwrap();
-        self.texture.set(&texture_ref);
         let mut off_texture = renderer
             .as_mut()
             .create_buffer(Fourcc::Abgr8888, tex_size)
@@ -367,6 +326,7 @@ impl<R: Renderer + AsGlowRenderer> RenderElement<R> for BlurElement {
         dst: Rectangle<i32, Physical>,
         damage: &[Rectangle<i32, Physical>],
         opaque_regions: &[Rectangle<i32, Physical>],
+        cache: Option<&UserDataMap>,
     ) -> Result<(), R::Error> {
         let glow_frame = <R as AsGlowRenderer>::glow_frame_mut(frame);
         let damage = self
@@ -374,11 +334,10 @@ impl<R: Renderer + AsGlowRenderer> RenderElement<R> for BlurElement {
             .iter()
             .flat_map(|rect| damage.iter().flat_map(|r| r.intersection(*rect)))
             .collect::<Vec<_>>();
-        let texture = self
-            .texture
-            .get()
-            .upgrade()
-            .ok_or(R::from_gles_error(GlesError::BlitError))?;
+        let cache = cache.expect("Framebuffer element without cache?");
+        let Some(texture) = cache.get::<BlurTexture>() else {
+            return Err(R::from_gles_error(GlesError::BlitError));
+        };
         let texture_ref = texture.lock().unwrap();
 
         BorrowMut::<GlesFrame<'_, '_>>::borrow_mut(glow_frame)
