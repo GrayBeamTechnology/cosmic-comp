@@ -1,6 +1,9 @@
 use std::{
     borrow::{Borrow, BorrowMut},
-    sync::Mutex,
+    sync::{
+        Arc, LazyLock, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use cgmath::{Matrix3, Vector2};
@@ -82,6 +85,7 @@ struct BlurState {
     offset: f64,
     passes: usize,
     region: Vec<Rectangle<i32, Logical>>,
+    dirty: Arc<AtomicBool>,
 }
 
 unsafe impl Send for BlurState {}
@@ -96,6 +100,7 @@ impl BlurState {
             offset: 0.,
             passes: 0,
             region: Vec::new(),
+            dirty: Arc::new(AtomicBool::new(true)),
         }
     }
 }
@@ -106,7 +111,7 @@ pub struct BlurElement {
     geometry: Rectangle<f64, Logical>,
     scaling_shaders: BlurShaders,
     render_shader: GlesTexProgram,
-    dirty: bool,
+    dirty: Arc<AtomicBool>,
     region: Vec<Rectangle<i32, Physical>>,
     offset: f64,
     passes: usize,
@@ -202,6 +207,9 @@ impl BlurElement {
         state.passes = PASSES;
         state.region = region.clone();
         state.src = src;
+        if dirty {
+            state.dirty.store(dirty, Ordering::Release);
+        }
 
         Ok(BlurElement {
             id: state.id.clone(),
@@ -209,7 +217,7 @@ impl BlurElement {
             geometry,
             scaling_shaders: BlurShaders::get(renderer),
             render_shader: ClippingShader::get(renderer),
-            dirty,
+            dirty: state.dirty.clone(),
             offset: state.offset,
             passes: state.passes,
             region: region
@@ -247,7 +255,7 @@ impl Element for BlurElement {
         scale: Scale<f64>,
         commit: Option<CommitCounter>,
     ) -> DamageSet<i32, Physical> {
-        if commit.is_none() || self.dirty {
+        if commit.is_none() || self.dirty.load(Ordering::Acquire) {
             DamageSet::from_slice(&[self.geometry.to_physical_precise_round(scale)])
         } else {
             DamageSet::default()
@@ -282,7 +290,7 @@ impl<R: Renderer + AsGlowRenderer> RenderElement<R> for BlurElement {
 
         let texture_ref = cache.get_or_insert_threadsafe(BlurTexture::default);
         let mut texture_entry = texture_ref.lock().unwrap();
-        if self.dirty {
+        if self.dirty.swap(false, Ordering::Acquire) {
             texture_entry.take();
         }
 
