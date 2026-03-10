@@ -6,7 +6,7 @@ use std::{
     },
 };
 
-use cgmath::{Matrix3, Vector2};
+use cgmath::{Matrix3, SquareMatrix, Vector2};
 use smithay::{
     backend::{
         allocator::Fourcc,
@@ -131,22 +131,27 @@ impl BlurElement {
             return Ok(None);
         };
 
-        let mut extended_geometry = geometry;
+        let geo = geometry.to_physical_precise_round(output_scale);
+        let mut extended_geo = geo;
         let radius = OFFSET * 2.0f64.powf(PASSES as f64);
-        extended_geometry.loc -= Point::new(radius, radius);
-        extended_geometry.size += Size::new(radius, radius).upscale(2.);
+        extended_geo.loc -= Point::<f64, Physical>::new(radius, radius);
+        extended_geo.size += Size::<f64, Physical>::new(radius, radius).upscale(2.);
 
         // compute input_to_geo so that it crops the extended capture radius
         let geo_scale = {
-            let Scale { x, y } = extended_geometry.size.to_f64() / geometry.size.to_f64();
+            let Scale { x, y } = geo.size / extended_geo.size;
             Matrix3::from_nonuniform_scale(x as f32, y as f32)
+                .invert()
+                .unwrap()
         };
         let geo_translation = {
-            let offset = (extended_geometry.loc - geometry.loc).to_f64();
+            let offset = geo.loc - extended_geo.loc;
             Matrix3::from_translation(Vector2::new(
-                (offset.x / geometry.size.w as f64) as f32,
-                (offset.y / geometry.size.h as f64) as f32,
+                (offset.x / extended_geo.size.w) as f32,
+                (offset.y / extended_geo.size.h) as f32,
             ))
+            .invert()
+            .unwrap()
         };
         let input_to_geo = geo_scale * geo_translation;
 
@@ -177,7 +182,7 @@ impl BlurElement {
 
         Ok(Some(Self::from_state(
             renderer,
-            extended_geometry,
+            extended_geo.to_logical(output_scale),
             &region,
             output_scale,
             &mut *state.lock().unwrap(),
@@ -452,8 +457,8 @@ fn render_blur(
             .to_logical(1, Transform::Normal)
             .to_physical(1);
         let half_pixel = [
-            1.0 / (adjusted_tex_size.w as f32 / 2.0),
-            1.0 / (adjusted_tex_size.h as f32 / 2.0),
+            0.5 / (adjusted_tex_size.w as f32),
+            0.5 / (adjusted_tex_size.h as f32),
         ];
 
         let mut frame = renderer.render(
@@ -515,8 +520,8 @@ fn render_blur(
             .to_logical(1, Transform::Normal)
             .to_physical(1);
         let half_pixel = [
-            1.0 / (adjusted_tex_size.w as f32 / 2.0),
-            1.0 / (adjusted_tex_size.h as f32 / 2.0),
+            0.5 / (adjusted_tex_size.w as f32),
+            0.5 / (adjusted_tex_size.h as f32),
         ];
 
         let mut frame = renderer.render(
