@@ -317,6 +317,7 @@ fn refresh(state: &mut State) {
     }
 
     state.common.refresh();
+    state.common.image_copy_capture_state.cleanup();
     state::Common::refresh_focus(state);
     OverlapNotifyState::refresh(state);
     state.common.update_x11_stacking_order();
