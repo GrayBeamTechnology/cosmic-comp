@@ -72,6 +72,17 @@ where
         output: Output,
     ) {
     }
+    fn set_geometry(
+        &mut self,
+        dh: &DisplayHandle,
+        window: &<Self as ToplevelInfoHandler>::Window,
+        output: Output,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    ) {
+    }
 }
 
 pub fn toplevel_rectangle_for(
@@ -116,7 +127,7 @@ impl ToplevelManagementState {
         F: for<'a> Fn(&'a Client) -> bool + Send + Sync + 'static,
     {
         let global = dh.create_global::<D, ZcosmicToplevelManagerV1, _>(
-            4,
+            5,
             ToplevelManagerGlobalData {
                 filter: Box::new(client_filter),
             },
@@ -262,6 +273,19 @@ where
                     if let Some(output) = Output::from_resource(&output) {
                         state.move_to_workspace(dh, &window, workspace_handle, output);
                     }
+                }
+            }
+            zcosmic_toplevel_manager_v1::Request::SetGeometry {
+                toplevel,
+                output,
+                x,
+                y,
+                width,
+                height,
+            } => {
+                let window = window_from_handle(toplevel).unwrap();
+                if let Some(output) = Output::from_resource(&output) {
+                    state.set_geometry(dh, &window, output, x, y, width, height);
                 }
             }
             _ => unreachable!(),

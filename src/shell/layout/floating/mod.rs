@@ -731,6 +731,14 @@ impl FloatingLayout {
         self.space.element_geometry(elem).map(RectExt::as_local)
     }
 
+    pub fn set_element_geometry(&mut self, mapped: &CosmicMapped, geometry: Rectangle<i32, Local>) {
+        let output = self.space.outputs().next().unwrap().clone();
+        mapped.set_geometry(geometry.to_global(&output));
+        mapped.configure();
+        self.space
+            .map_element(mapped.clone(), geometry.loc.as_logical(), false);
+    }
+
     pub fn popup_element_under(&self, location: Point<f64, Local>) -> Option<KeyboardFocusTarget> {
         self.space
             .elements()

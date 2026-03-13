@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use smithay::{
-    desktop::{WindowSurfaceType, layer_map_for_output},
+    desktop::{WindowSurfaceType, layer_map_for_output, space::SpaceElement},
     input::{Seat, pointer::MotionEvent},
     output::Output,
     reexports::wayland_server::DisplayHandle,
@@ -259,6 +259,52 @@ impl ToplevelManagementHandler for State {
             let seat = shell.seats.last_active().clone();
             shell.toggle_sticky(&seat, &mapped);
         }
+    }
+
+    fn set_geometry(
+        &mut self,
+        _dh: &DisplayHandle,
+        window: &<Self as ToplevelInfoHandler>::Window,
+        output: Output,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    ) {
+        let mut shell = self.common.shell.write();
+
+        // Find the mapped element for this window
+        let Some(mapped) = shell.element_for_surface(window).cloned() else {
+            return;
+        };
+
+        // Unmaximize if necessary
+        if mapped.maximized_state.lock().unwrap().is_some() {
+            shell.unmaximize_request(&mapped);
+        }
+
+        // Find the workspace on the target output
+        let Some(workspace) = shell.workspaces.active_mut(&output) else {
+            return;
+        };
+
+        // Determine the size (0 means keep current)
+        let current_geo = mapped.geometry();
+        let new_size = Size::from((
+            if width > 0 { width } else { current_geo.size.w },
+            if height > 0 {
+                height
+            } else {
+                current_geo.size.h
+            },
+        ));
+        let new_pos = Point::from((x, y));
+        let new_rect = Rectangle::new(new_pos, new_size).as_local();
+
+        // Apply the geometry in the floating layout
+        workspace
+            .floating_layer
+            .set_element_geometry(&mapped, new_rect);
     }
 }
 
